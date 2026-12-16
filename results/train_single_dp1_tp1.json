@@ -1,0 +1,33 @@
+{
+  "strategy": "single",
+  "dp": 1,
+  "tp": 1,
+  "devices": 1,
+  "platform": "cpu",
+  "steps": 800,
+  "global_batch": 128,
+  "compile_s": 1.24,
+  "examples_per_s": 494.0,
+  "test": {
+    "accuracy": 0.7372,
+    "macro_f1": 0.499
+  },
+  "loss_log": [
+    {
+      "step": 250,
+      "loss": 0.5358
+    },
+    {
+      "step": 500,
+      "loss": 0.1396
+    },
+    {
+      "step": 750,
+      "loss": 0.0718
+    },
+    {
+      "step": 800,
+      "loss": 0.0542
+    }
+  ]
+}
