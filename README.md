@@ -18,7 +18,7 @@ Everything runs on a laptop: JAX can split a CPU into 8 simulated devices, and t
 
 ## Results
 
-All numbers below were measured on CPU with 8 simulated devices (`SIM_DEVICES=8`). They show correctness and communication volume, which do not depend on the hardware. They are **not** GPU speed numbers; for those, run [`notebooks/gpu_benchmark.ipynb`](notebooks/gpu_benchmark.ipynb) on a GPU (see below).
+All numbers below were measured on CPU with 8 simulated devices (`SIM_DEVICES=8`). They show correctness and communication volume, which do not depend on the hardware. They are **not** GPU speed numbers; section 4 has measurements on a real GPU.
 
 ### 1. Every strategy computes the same update
 
@@ -61,6 +61,19 @@ Model: 2 layers, d_model 128, 4 heads, 445,703 parameters (1.78 MB in float32). 
 The four runs agree to the fourth decimal over 800 steps (one test prediction out of 4,968 differs), so the parallel versions are the same training run, only split differently.
 
 As an emotion model, this small byte-level Transformer trained from scratch is weak: TF-IDF with logistic regression reaches 0.551 macro-F1 on a comparable 7-class GoEmotions setup in [emotion-in-dialogue](https://github.com/dioarooj/emotion-in-dialogue), and a fine-tuned DistilRoBERTa 0.607. Without pretraining, 40k short comments are not enough for a Transformer to learn emotion words from raw bytes. Here the model is a test bed for parallel training; the natural next step is to run the same strategies on a pretrained encoder, which is exactly where multi-GPU training becomes necessary.
+
+### 4. On a real GPU (one Tesla T4, Google Colab)
+
+The same code, unchanged, on one T4 GPU (`results/gpu_t4_colab.json`):
+
+| Run | Measured |
+|---|---|
+| Emotion model training, 800 steps, batch 128 | 5,708 examples/s (CPU run above: 337 examples/s on a 4-core machine, about 17× slower) |
+| Loss at step 250 / 500 / 750 / 800 | 1.4438 / 1.6254 / 1.3743 / 1.3241, identical to the CPU runs |
+| Test accuracy / macro-F1 | 0.478 / 0.315, identical to the CPU runs |
+| Larger model (d_model 256, 4 layers, 3.26M parameters), batch 256 | 237 ms per step, 1,080 examples/s |
+
+The GPU reproduces the CPU training run to the fourth decimal, so the results above are not an artefact of simulated devices. Free Colab gives only one GPU, so the multi-GPU strategies still need to be timed on a machine with several GPUs (for example Kaggle's 2× T4); the notebook does that automatically when more GPUs are visible.
 
 ## Run it
 

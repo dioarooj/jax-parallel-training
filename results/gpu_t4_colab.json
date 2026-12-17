@@ -1,0 +1,18 @@
+{
+  "hardware": "1 x Tesla T4 (Google Colab, driver 580.82.07)",
+  "jax": "0.12.1",
+  "benchmark": {
+    "model": {"d_model": 256, "layers": 4, "heads": 8, "parameters": 3255303},
+    "global_batch": 256,
+    "timed_steps": 100,
+    "single": {"compile_s": 5.44, "step_ms": 237.12, "examples_per_s": 1079.6}
+  },
+  "train_single": {
+    "steps": 800,
+    "global_batch": 128,
+    "compile_s": 4.86,
+    "examples_per_s": 5708.4,
+    "loss_log": [1.4438, 1.6254, 1.3743, 1.3241],
+    "test": {"accuracy": 0.4781, "macro_f1": 0.3145}
+  }
+}
