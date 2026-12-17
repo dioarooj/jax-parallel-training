@@ -1,7 +1,7 @@
 {
   "devices": 8,
-  "parameters": 438414,
-  "param_bytes_f32": 1753656,
+  "parameters": 445703,
+  "param_bytes_f32": 1782812,
   "global_batch": 128,
   "runs": [
     {
@@ -18,10 +18,10 @@
       "collectives": {
         "all-reduce": {
           "count": 2,
-          "bytes": 1753664
+          "bytes": 1782820
         }
       },
-      "total_bytes_per_device": 1753664
+      "total_bytes_per_device": 1782820
     },
     {
       "strategy": "dp_shardmap",
@@ -30,10 +30,10 @@
       "collectives": {
         "all-reduce": {
           "count": 2,
-          "bytes": 1753664
+          "bytes": 1782820
         }
       },
-      "total_bytes_per_device": 1753664
+      "total_bytes_per_device": 1782820
     },
     {
       "strategy": "dp_tp",
@@ -42,10 +42,10 @@
       "collectives": {
         "all-reduce": {
           "count": 10,
-          "bytes": 9353792
+          "bytes": 17771556
         }
       },
-      "total_bytes_per_device": 9353792
+      "total_bytes_per_device": 17771556
     },
     {
       "strategy": "dp_tp",
@@ -54,10 +54,10 @@
       "collectives": {
         "all-reduce": {
           "count": 10,
-          "bytes": 17348160
+          "bytes": 34154532
         }
       },
-      "total_bytes_per_device": 17348160
+      "total_bytes_per_device": 34154532
     }
   ]
 }

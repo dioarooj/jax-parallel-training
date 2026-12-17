@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ["src/__init__.py", "src/simdevices.py", "src/nps.py", "src/data.py", "src/model.py",
+FILES = ["src/__init__.py", "src/simdevices.py", "src/data.py", "src/model.py",
          "src/parallel.py", "src/train.py", "src/benchmark.py", "tests/test_equivalence.py"]
 
 
@@ -32,7 +32,7 @@ whatever GPUs the notebook has.
 * **Colab**: Runtime → Change runtime type → T4 GPU (one GPU).
 """),
     code("!nvidia-smi --query-gpu=name,memory.total --format=csv"),
-    code('!pip -q install -U "jax[cuda12]" optax nltk scikit-learn pytest'),
+    code('!pip -q install -U "jax[cuda12]" optax scikit-learn pytest'),
     code("import jax; print(jax.__version__, jax.devices())"),
     code("import os\nfor d in ['src', 'tests', 'results']:\n    os.makedirs(d, exist_ok=True)"),
 ]

@@ -14,12 +14,12 @@ import jax.numpy as jnp
 @dataclass(frozen=True)
 class Config:
     vocab: int = 257          # 256 bytes + padding
-    max_len: int = 64
+    max_len: int = 128
     d_model: int = 128
     n_heads: int = 4
     d_ff: int = 512
     n_layers: int = 2
-    n_classes: int = 14
+    n_classes: int = 7
 
 
 def _dense(key, fan_in, shape):

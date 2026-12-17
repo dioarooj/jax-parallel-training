@@ -1,18 +1,55 @@
-"""Byte-level encoding of the NPS Chat dialogue-act corpus.
+"""GoEmotions (Demszky et al., 2020) mapped to Ekman's six basic emotions plus neutral.
 
-Bytes need no tokenizer or vocabulary file, so the whole pipeline is
-self-contained. Three chat sessions (one teens, one 20s, one adults room)
-are held out as the test set, so test posts come from unseen conversations.
+58k Reddit comments annotated with 27 emotions. Following the dataset authors'
+Ekman mapping, every label is collapsed to one of anger, disgust, fear, joy,
+sadness, surprise or neutral, and comments whose labels fall into more than one
+of these groups are dropped, leaving a single-label 7-class task. The official
+train/dev/test splits are kept.
+
+Text is encoded as UTF-8 bytes, so there is no tokenizer or vocabulary file.
 """
 from __future__ import annotations
 
+import csv
+import json
+import urllib.request
+from pathlib import Path
+
 import numpy as np
 
-from src.nps import load_posts
-
-TEST_SESSIONS = {"11-09-teens_706posts", "11-09-20s_706posts", "11-09-adults_706posts"}
+BASE = "https://raw.githubusercontent.com/google-research/google-research/master/goemotions/data/"
+CACHE = Path("data")
+LABELS = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
 PAD = 0
-MAX_LEN = 64
+MAX_LEN = 128
+
+
+def _fetch(name: str) -> Path:
+    CACHE.mkdir(exist_ok=True)
+    path = CACHE / name
+    if not path.exists():
+        urllib.request.urlretrieve(BASE + name, path)
+    return path
+
+
+def _ekman_lookup() -> dict[int, str]:
+    emotions = _fetch("emotions.txt").read_text().split()
+    groups = json.loads(_fetch("ekman_mapping.json").read_text())
+    fine_to_ekman = {fine: ek for ek, fines in groups.items() for fine in fines}
+    fine_to_ekman["neutral"] = "neutral"
+    return {i: fine_to_ekman[e] for i, e in enumerate(emotions)}
+
+
+def load_split(split: str) -> tuple[list[str], np.ndarray]:
+    lookup = _ekman_lookup()
+    texts, labels = [], []
+    with open(_fetch(f"{split}.tsv"), newline="", encoding="utf-8") as f:
+        for text, ids, _ in csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE):
+            ekman = {lookup[int(i)] for i in ids.split(",")}
+            if len(ekman) == 1:
+                texts.append(text)
+                labels.append(LABELS.index(ekman.pop()))
+    return texts, np.asarray(labels, np.int32)
 
 
 def encode(texts: list[str], max_len: int = MAX_LEN) -> np.ndarray:
@@ -24,9 +61,11 @@ def encode(texts: list[str], max_len: int = MAX_LEN) -> np.ndarray:
 
 
 def load(max_len: int = MAX_LEN):
-    df = load_posts()
-    labels = sorted(df.label.unique())
-    y = df.label.map({l: i for i, l in enumerate(labels)}).to_numpy(np.int32)
-    x = encode(df.text.tolist(), max_len)
-    test = df.session.isin(TEST_SESSIONS).to_numpy()
-    return (x[~test], y[~test]), (x[test], y[test]), labels
+    (xtr, ytr), (xte, yte) = load_split("train"), load_split("test")
+    return (encode(xtr, max_len), ytr), (encode(xte, max_len), yte), LABELS
+
+
+if __name__ == "__main__":
+    for s in ("train", "dev", "test"):
+        _, y = load_split(s)
+        print(s, len(y), dict(zip(LABELS, np.bincount(y, minlength=7).tolist())))

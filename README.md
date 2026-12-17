@@ -1,6 +1,6 @@
-# JAX Parallel Training: data and tensor parallelism from first principles
+# Emotion recognition on many devices: data and tensor parallelism in JAX
 
-How do you train one model on many GPUs? This repo trains a small Transformer with four strategies, in plain JAX (no Flax), and checks two things that matter on a real GPU cluster:
+Emotion models for dialogue systems and social robots keep getting bigger, and training them means spreading one model over many GPUs. This repo trains a byte-level Transformer that recognises **emotion in text** (Ekman's six basic emotions plus neutral, on GoEmotions) with four parallel strategies, written in plain JAX (no Flax), and checks two things that matter on a real GPU cluster:
 
 1. **Correctness.** Every strategy must produce the same weights as training on one device. A test suite proves it on 2, 4 and 8 devices.
 2. **Communication.** How many bytes each strategy has to move between devices per step, read directly from the compiled XLA program.
@@ -14,7 +14,7 @@ Everything runs on a laptop: JAX can split a CPU into 8 simulated devices, and t
 | `dp_shardmap` | the same, by hand | `jax.shard_map` + `lax.psum` on the gradients |
 | `dp_tp` | 2-D mesh: data parallel × Megatron-style tensor parallel | attention heads and the feed-forward hidden layer are split across the `model` axis |
 
-The task is real: classifying the **dialogue act** of chat messages (greeting, question, emotion, ...) from the [NPS Chat Corpus](https://faculty.nps.edu/cmartell/NPSChat.htm), with a byte-level Transformer, so there is no tokenizer to install.
+**Data.** [GoEmotions](https://github.com/google-research/google-research/tree/master/goemotions) (Demszky et al., 2020): 58k Reddit comments labelled with 27 emotions. Using the authors' Ekman mapping, labels are collapsed to anger, disgust, fear, joy, sadness, surprise and neutral, and comments whose labels span more than one of these are dropped. That leaves 39,555 training and 4,968 test comments, the same 7-class setup as my [emotion-in-dialogue](https://github.com/dioarooj/emotion-in-dialogue) project. The model reads UTF-8 bytes (first 128 bytes of each comment), so there is no tokenizer to install, and the data downloads automatically on first use.
 
 ## Results
 
@@ -33,32 +33,34 @@ SGD is in the test on purpose. My first hand-written `shard_map` version summed 
 
 ### 2. Communication per training step
 
-Model: 2 layers, d_model 128, 4 heads, 438,414 parameters (1.75 MB in float32). Global batch 128, sequence length 64. Bytes = total size of the arrays passed to collective ops in the compiled step, per device (`python -m src.comm_report`).
+Model: 2 layers, d_model 128, 4 heads, 445,703 parameters (1.78 MB in float32). Global batch 128, sequence length 128 bytes. Bytes = total size of the arrays passed to collective ops in the compiled step, per device (`python -m src.comm_report`).
 
 | Strategy | Mesh (data × model) | All-reduce ops | MB per step |
 |---|---|---|---|
 | single | 1 × 1 | 0 | 0 |
-| dp | 8 × 1 | 2 | 1.75 |
-| dp_shardmap | 8 × 1 | 2 | 1.75 |
-| dp_tp | 4 × 2 | 10 | 9.35 |
-| dp_tp | 2 × 4 | 10 | 17.35 |
+| dp | 8 × 1 | 2 | 1.78 |
+| dp_shardmap | 8 × 1 | 2 | 1.78 |
+| dp_tp | 4 × 2 | 10 | 17.77 |
+| dp_tp | 2 × 4 | 10 | 34.16 |
 
-- **Data parallelism moves exactly one copy of the gradients**: 1.75 MB, the size of the model. XLA fuses all 24 gradient arrays into 2 all-reduces, and the hand-written `shard_map` version compiles to the same program.
+- **Data parallelism moves exactly one copy of the gradients**: 1.78 MB, the size of the model. XLA fuses all 24 gradient arrays into 2 all-reduces, and the hand-written `shard_map` version compiles to the same program.
 - **Tensor parallelism moves activations instead.** Each Transformer layer needs an all-reduce after the attention output and after the feed-forward layer, in the forward and the backward pass. Their size is (batch per data replica) × sequence length × d_model, so going from 4×2 to 2×4 doubles the batch per replica and almost doubles the traffic.
-- For a model this small, tensor parallelism is a bad trade: 5 to 10 times more communication for weights that fit easily on one device. It pays off only when the parameters (and optimizer state) are much larger than the activations, which is why large models combine it with data parallelism and keep it inside a node, on fast NVLink.
+- For a model this small, tensor parallelism is a bad trade: 10 to 19 times more communication for weights that fit easily on one device. It pays off only when the parameters (and optimizer state) are much larger than the activations, which is why large models combine it with data parallelism and keep it inside a node, on fast NVLink.
 
-### 3. Training
+### 3. Training an emotion classifier
 
-800 steps, global batch 128, AdamW with warm-up and cosine decay. Test set: 3 held-out chat sessions (1,370 posts, 14 classes).
+800 steps, global batch 128 (about 2.6 epochs), AdamW with warm-up and cosine decay, class weights for the rare emotions. Tested on the official GoEmotions test split (4,968 comments, 7 classes).
 
 | Strategy | Mesh (data × model) | Loss at step 250 / 500 / 750 / 800 | Test accuracy | Test macro-F1 |
 |---|---|---|---|---|
-| single | 1 × 1 | 0.5358 / 0.1396 / 0.0718 / 0.0542 | 0.737 | 0.499 |
-| dp | 8 × 1 | 0.5358 / 0.1397 / 0.0718 / 0.0542 | 0.737 | 0.498 |
-| dp_shardmap | 8 × 1 | 0.5358 / 0.1398 / 0.0718 / 0.0542 | 0.737 | 0.499 |
-| dp_tp | 4 × 2 | 0.5358 / 0.1397 / 0.0718 / 0.0542 | 0.737 | 0.499 |
+| single | 1 × 1 | 1.4438 / 1.6254 / 1.3743 / 1.3241 | 0.478 | 0.314 |
+| dp | 8 × 1 | 1.4438 / 1.6254 / 1.3743 / 1.3241 | 0.478 | 0.315 |
+| dp_shardmap | 8 × 1 | 1.4438 / 1.6254 / 1.3743 / 1.3241 | 0.478 | 0.315 |
+| dp_tp | 4 × 2 | 1.4438 / 1.6254 / 1.3743 / 1.3241 | 0.478 | 0.315 |
 
-The four training curves agree to the fourth decimal over 800 steps, so the parallel versions are the same training run split differently. The model itself is small and overfits (training loss 0.05); for comparison, a linear SVM on word and character n-grams reaches about 0.58 macro-F1 on this corpus (leave-one-session-out, a different split), so this Transformer is a test bed for parallelism, not a state-of-the-art tagger.
+The four runs agree to the fourth decimal over 800 steps (one test prediction out of 4,968 differs), so the parallel versions are the same training run, only split differently.
+
+As an emotion model, this small byte-level Transformer trained from scratch is weak: TF-IDF with logistic regression reaches 0.551 macro-F1 on a comparable 7-class GoEmotions setup in [emotion-in-dialogue](https://github.com/dioarooj/emotion-in-dialogue), and a fine-tuned DistilRoBERTa 0.607. Without pretraining, 40k short comments are not enough for a Transformer to learn emotion words from raw bytes. Here the model is a test bed for parallel training; the natural next step is to run the same strategies on a pretrained encoder, which is exactly where multi-GPU training becomes necessary.
 
 ## Run it
 
@@ -86,11 +88,11 @@ On a machine with GPUs, drop `SIM_DEVICES` and JAX uses all visible GPUs.
 ```
 src/model.py         byte-level Transformer encoder, parameters as a plain dict
 src/parallel.py      the four strategies and the parameter sharding specs
-src/train.py         training on NPS Chat with any strategy (also multi-node)
+src/train.py         emotion training with any strategy (also multi-node)
 src/comm_report.py   counts collectives and bytes in the compiled HLO
 src/benchmark.py     throughput of every strategy on the visible devices
 src/simdevices.py    SIM_DEVICES=N fakes N devices on a CPU
-src/data.py, nps.py  NPS Chat loading and byte encoding
+src/data.py          GoEmotions download, Ekman mapping, byte encoding
 tests/               equivalence tests
 cluster/             SLURM and local multi-process launch scripts
 notebooks/           GPU notebook for Kaggle / Colab
@@ -101,8 +103,12 @@ results/             JSON outputs
 
 - Byte counts are array sizes at the collective ops, not bytes on the wire: a ring all-reduce over *n* devices sends about 2(n−1)/n times that per device.
 - Simulated CPU devices share the same cores and memory, so wall-clock times from them say nothing about GPU scaling.
-- Next: add FSDP / ZeRO-style sharding of parameters and optimizer state over the data axis (all-gather + reduce-scatter instead of all-reduce), sequence parallelism for long inputs, and mixed precision (bf16), then measure all of them on real multi-GPU hardware.
+- Next: compare against a fine-tuned pretrained encoder on the same task, add FSDP / ZeRO-style sharding of parameters and optimizer state over the data axis (all-gather + reduce-scatter instead of all-reduce), sequence parallelism for long inputs, and mixed precision (bf16), then measure all of them on real multi-GPU hardware.
+
+## Reference
+
+Demszky, D., Movshovitz-Attias, D., Ko, J., Cowen, A., Nemade, G. and Ravi, S. (2020). *GoEmotions: A Dataset of Fine-Grained Emotions.* ACL.
 
 ## Licence
 
-MIT
+Code: MIT. GoEmotions is released under CC BY 4.0.

@@ -1,4 +1,4 @@
-"""Train the byte-level Transformer on NPS Chat dialogue acts with any strategy.
+"""Train the byte-level Transformer on GoEmotions (7 emotion classes) with any strategy.
 
     SIM_DEVICES=8 python -m src.train --strategy dp_tp --dp 4 --tp 2
     python -m src.train --strategy dp --dp 8          # on a machine with 8 GPUs

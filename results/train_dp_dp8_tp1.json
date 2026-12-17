@@ -6,28 +6,28 @@
   "platform": "cpu",
   "steps": 800,
   "global_batch": 128,
-  "compile_s": 1.68,
-  "examples_per_s": 682.6,
+  "compile_s": 2.06,
+  "examples_per_s": 266.0,
   "test": {
-    "accuracy": 0.7365,
-    "macro_f1": 0.4978
+    "accuracy": 0.4781,
+    "macro_f1": 0.3145
   },
   "loss_log": [
     {
       "step": 250,
-      "loss": 0.5358
+      "loss": 1.4438
     },
     {
       "step": 500,
-      "loss": 0.1397
+      "loss": 1.6254
     },
     {
       "step": 750,
-      "loss": 0.0718
+      "loss": 1.3743
     },
     {
       "step": 800,
-      "loss": 0.0542
+      "loss": 1.3241
     }
   ]
 }
