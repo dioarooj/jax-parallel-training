@@ -18,7 +18,7 @@ Everything runs on a laptop: JAX can split a CPU into 8 simulated devices, and t
 
 ## Results
 
-All numbers below were measured on CPU with 8 simulated devices (`SIM_DEVICES=8`). They show correctness and communication volume, which do not depend on the hardware. They are **not** GPU speed numbers; section 4 has measurements on a real GPU.
+Sections 1 to 3 were measured on CPU with 8 simulated devices (`SIM_DEVICES=8`). They show correctness and communication volume, which do not depend on the hardware. They are **not** GPU speed numbers; section 4 has measurements on a real GPU.
 
 ### 1. Every strategy computes the same update
 
