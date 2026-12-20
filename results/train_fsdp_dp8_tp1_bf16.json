@@ -1,0 +1,35 @@
+{
+  "strategy": "fsdp",
+  "dp": 8,
+  "tp": 1,
+  "precision": "bf16",
+  "remat": false,
+  "devices": 8,
+  "platform": "cpu",
+  "steps": 800,
+  "global_batch": 128,
+  "compile_s": 1.88,
+  "examples_per_s": 447.8,
+  "test": {
+    "accuracy": 0.475,
+    "macro_f1": 0.3149
+  },
+  "loss_log": [
+    {
+      "step": 250,
+      "loss": 1.4385
+    },
+    {
+      "step": 500,
+      "loss": 1.6193
+    },
+    {
+      "step": 750,
+      "loss": 1.3233
+    },
+    {
+      "step": 800,
+      "loss": 1.3315
+    }
+  ]
+}

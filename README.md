@@ -1,6 +1,6 @@
 # Emotion recognition on many devices: data and tensor parallelism in JAX
 
-Emotion models for dialogue systems and social robots keep getting bigger, and training them means spreading one model over many GPUs. This repo trains a byte-level Transformer that recognises **emotion in text** (Ekman's six basic emotions plus neutral, on GoEmotions) with four parallel strategies, written in plain JAX (no Flax), and checks two things that matter on a real GPU cluster:
+Emotion models for dialogue systems and social robots keep getting bigger, and training them means spreading one model over many GPUs. This repo trains a byte-level Transformer that recognises **emotion in text** (Ekman's six basic emotions plus neutral, on GoEmotions) with six parallel strategies, plus bf16 mixed precision and activation checkpointing, written in plain JAX (no Flax), and checks two things that matter on a real GPU cluster:
 
 1. **Correctness.** Every strategy must produce the same weights as training on one device. A test suite proves it on 2, 4 and 8 devices.
 2. **Communication.** How many bytes each strategy has to move between devices per step, read directly from the compiled XLA program.
@@ -13,6 +13,10 @@ Everything runs on a laptop: JAX can split a CPU into 8 simulated devices, and t
 | `dp` | data parallel: each device gets a slice of the batch, gradients are averaged | sharding annotations only; XLA inserts the all-reduce |
 | `dp_shardmap` | the same, by hand | `jax.shard_map` + `lax.psum` on the gradients |
 | `dp_tp` | 2-D mesh: data parallel × Megatron-style tensor parallel | attention heads and the feed-forward hidden layer are split across the `model` axis |
+| `zero1` | data parallel, but the AdamW state is split across devices instead of copied (ZeRO stage 1) | optimizer state sharded on the `data` axis, weights replicated |
+| `fsdp` | fully sharded data parallel (ZeRO stage 3): weights and AdamW state are both split | each weight is sharded along its largest dimension; full weights are all-gathered just before use |
+
+Every strategy also runs with `--precision bf16` (the forward and backward pass in bfloat16, with float32 master weights, gradients and AdamW state) and `--remat` (activation checkpointing: each Transformer block's activations are recomputed in the backward pass instead of stored).
 
 **Data.** [GoEmotions](https://github.com/google-research/google-research/tree/master/goemotions) (Demszky et al., 2020): 58k Reddit comments labelled with 27 emotions. Using the authors' Ekman mapping, labels are collapsed to anger, disgust, fear, joy, sadness, surprise and neutral, and comments whose labels span more than one of these are dropped. That leaves 39,555 training and 4,968 test comments, the same 7-class setup as my [emotion-in-dialogue](https://github.com/dioarooj/emotion-in-dialogue) project. The model reads UTF-8 bytes (first 128 bytes of each comment), so there is no tokenizer to install, and the data downloads automatically on first use.
 
@@ -26,8 +30,10 @@ Sections 1 to 3 were measured on CPU with 8 simulated devices (`SIM_DEVICES=8`).
 
 ```
 SIM_DEVICES=8 python -m pytest -q tests
-17 passed
+30 passed
 ```
+
+The suite also checks that FSDP really holds only 1/8 of the weights and optimizer state per device (and ZeRO-1 only 1/8 of the optimizer state), that activation checkpointing leaves training unchanged, that bf16 keeps float32 master weights and stays within 2% of the float32 loss, and that bf16 FSDP and tensor parallelism match bf16 on one device.
 
 SGD is in the test on purpose. My first hand-written `shard_map` version summed the gradients over devices **twice** (once implicitly, because JAX's backward pass already reduces gradients of replicated parameters, and once by my explicit `psum`). With AdamW alone the test still passed, because Adam divides by the gradient's magnitude and so ignores a constant factor of 8. SGD exposed the bug. The fix is to mark the parameters as device-varying with `lax.pcast(..., to="varying")` before taking the gradient, so the explicit `psum` is the only reduction.
 
@@ -40,12 +46,36 @@ Model: 2 layers, d_model 128, 4 heads, 445,703 parameters (1.78 MB in float32). 
 | single | 1 × 1 | 0 | 0 |
 | dp | 8 × 1 | 2 | 1.78 |
 | dp_shardmap | 8 × 1 | 2 | 1.78 |
+| zero1 | 8 × 1 | 2 + 23 all-gathers | 3.57 |
+| fsdp | 8 × 1 | 2 + 23 all-gathers | 3.57 |
 | dp_tp | 4 × 2 | 10 | 17.77 |
 | dp_tp | 2 × 4 | 10 | 34.16 |
 
 - **Data parallelism moves exactly one copy of the gradients**: 1.78 MB, the size of the model. XLA fuses all 24 gradient arrays into 2 all-reduces, and the hand-written `shard_map` version compiles to the same program.
 - **Tensor parallelism moves activations instead.** Each Transformer layer needs an all-reduce after the attention output and after the feed-forward layer, in the forward and the backward pass. Their size is (batch per data replica) × sequence length × d_model, so going from 4×2 to 2×4 doubles the batch per replica and almost doubles the traffic.
 - For a model this small, tensor parallelism is a bad trade: 10 to 19 times more communication for weights that fit easily on one device. It pays off only when the parameters (and optimizer state) are much larger than the activations, which is why large models combine it with data parallelism and keep it inside a node, on fast NVLink.
+
+### 2b. Memory per device: what sharding, bf16 and checkpointing buy
+
+A larger version of the model (d_model 256, 4 layers, 8 heads, 3.26M parameters), global batch 256, 8 devices. *Kept* is what every device stores between steps (measured from the actual array shards). *Working* is the temporary memory the compiled step needs while it runs (activations, gradients, gathered weights), from XLA's `memory_analysis()`. Both are properties of the compiled program, so they are exact on simulated devices (`python -m src.memory_report`, `results/memory_report.json`).
+
+| Strategy | Precision | Checkpointing | Weights kept (MB) | AdamW state kept (MB) | Working memory (MB) | Communication (MB/step) |
+|---|---|---|---|---|---|---|
+| single (1 device, batch 256) | fp32 | no | 13.02 | 26.04 | 4,161 | 0 |
+| dp | fp32 | no | 13.02 | 26.04 | 526 | 13.0 |
+| zero1 | fp32 | no | 13.02 | **3.25** | 526 | 26.0 |
+| fsdp | fp32 | no | **1.63** | **3.25** | 534 | 26.0 |
+| fsdp | fp32 | yes | 1.63 | 3.25 | 182 | 26.0 |
+| fsdp | bf16 | no | 1.63 | 3.25 | 434 | 26.0 |
+| fsdp | bf16 | yes | 1.63 | 3.25 | **122** | 26.0 |
+| dp_tp (4 × 2) | fp32 | no | 6.72 | 13.44 | 716 | 140.9 |
+| dp_tp (4 × 2) | bf16 | yes | 6.72 | 13.44 | 145 | 174.5 |
+
+- **FSDP divides the stored model by the number of devices.** Weights plus AdamW state drop from 39.1 MB to 4.9 MB per device (8×). ZeRO-1 gets most of that (the AdamW moments are twice the size of the weights) without touching the forward pass.
+- **The price is one extra copy of the weights on the wire.** Plain data parallelism moves the gradients once (13 MB). ZeRO-1 and FSDP add an all-gather of the weights, so 26 MB, twice as much. On a real cluster XLA writes the gradient reduction as a reduce-scatter, which makes the total the same as one all-reduce; the CPU backend keeps an all-reduce, so these numbers are an upper bound.
+- **For this model, activations, not weights, dominate memory.** Even on 8 devices, a step needs about 530 MB of working memory against 5 to 39 MB of weights and optimizer state. Activation checkpointing cuts it by 2.9× (534 to 182 MB) at the cost of recomputing the forward pass, and bf16 compute takes it down to 122 MB, 4.3× less than plain data parallelism.
+- **Checkpointing makes tensor parallelism communicate more** (141 to 174 MB), because the recomputed forward pass repeats its all-reduces. Data-parallel strategies only communicate gradients and weights, so for them checkpointing is free in communication.
+- **bf16 communication could not be measured here.** In FSDP the weights are cast to bf16 *before* the all-gather, which should halve its size, but XLA's CPU backend upcasts every bf16 collective to float32 (checked in the compiled HLO), so the CPU numbers show no saving. This needs multi-GPU hardware.
 
 ### 3. Training an emotion classifier
 
@@ -57,8 +87,12 @@ Model: 2 layers, d_model 128, 4 heads, 445,703 parameters (1.78 MB in float32). 
 | dp | 8 × 1 | 1.4438 / 1.6254 / 1.3743 / 1.3241 | 0.478 | 0.315 |
 | dp_shardmap | 8 × 1 | 1.4438 / 1.6254 / 1.3743 / 1.3241 | 0.478 | 0.315 |
 | dp_tp | 4 × 2 | 1.4438 / 1.6254 / 1.3743 / 1.3241 | 0.478 | 0.315 |
+| zero1 | 8 × 1 | 1.4438 / 1.6254 / 1.3743 / 1.3241 | 0.478 | 0.314 |
+| fsdp | 8 × 1 | 1.4438 / 1.6254 / 1.3743 / 1.3241 | 0.478 | 0.314 |
+| fsdp, bf16 | 8 × 1 | 1.4385 / 1.6193 / 1.3233 / 1.3315 | 0.475 | 0.315 |
+| fsdp, bf16, checkpointing | 8 × 1 | 1.4456 / 1.6108 / 1.3329 / 1.3216 | 0.473 | 0.305 |
 
-The four runs agree to the fourth decimal over 800 steps (one test prediction out of 4,968 differs), so the parallel versions are the same training run, only split differently.
+All six float32 runs agree to the fourth decimal over 800 steps (one test prediction out of 4,968 differs), so the parallel versions are the same training run, only split differently. bf16 is a different run: its rounding changes the loss curve from the first steps, but the final model is as good (accuracy 0.475 vs 0.478, macro-F1 0.315 vs 0.314). With checkpointing as well, macro-F1 is 0.01 lower; the recomputed forward pass rounds differently in bf16, and with a single seed this difference is within run-to-run noise rather than a cost of checkpointing (in float32, checkpointing gives identical results, see the tests).
 
 As an emotion model, this small byte-level Transformer trained from scratch is weak: TF-IDF with logistic regression reaches 0.551 macro-F1 on a comparable 7-class GoEmotions setup in [emotion-in-dialogue](https://github.com/dioarooj/emotion-in-dialogue), and a fine-tuned DistilRoBERTa 0.607. Without pretraining, 40k short comments are not enough for a Transformer to learn emotion words from raw bytes. Here the model is a test bed for parallel training; the natural next step is to run the same strategies on a pretrained encoder, which is exactly where multi-GPU training becomes necessary.
 
@@ -83,6 +117,8 @@ pip install -r requirements.txt
 SIM_DEVICES=8 python -m pytest -q tests                      # correctness, 8 simulated devices
 SIM_DEVICES=8 python -m src.comm_report                      # communication table
 SIM_DEVICES=8 python -m src.train --strategy dp_tp --tp 2    # train with a 4 x 2 mesh
+SIM_DEVICES=8 python -m src.train --strategy fsdp --precision bf16 --remat
+SIM_DEVICES=8 python -m src.memory_report                    # memory and communication table
 SIM_DEVICES=8 python -m src.benchmark                        # time every strategy
 ```
 
@@ -100,9 +136,10 @@ On a machine with GPUs, drop `SIM_DEVICES` and JAX uses all visible GPUs.
 
 ```
 src/model.py         byte-level Transformer encoder, parameters as a plain dict
-src/parallel.py      the four strategies and the parameter sharding specs
+src/parallel.py      the six strategies, bf16 and checkpointing, and the sharding specs
 src/train.py         emotion training with any strategy (also multi-node)
 src/comm_report.py   counts collectives and bytes in the compiled HLO
+src/memory_report.py memory per device for every strategy, precision and checkpointing setting
 src/benchmark.py     throughput of every strategy on the visible devices
 src/simdevices.py    SIM_DEVICES=N fakes N devices on a CPU
 src/data.py          GoEmotions download, Ekman mapping, byte encoding
@@ -116,7 +153,8 @@ results/             JSON outputs
 
 - Byte counts are array sizes at the collective ops, not bytes on the wire: a ring all-reduce over *n* devices sends about 2(n−1)/n times that per device.
 - Simulated CPU devices share the same cores and memory, so wall-clock times from them say nothing about GPU scaling.
-- Next: compare against a fine-tuned pretrained encoder on the same task, add FSDP / ZeRO-style sharding of parameters and optimizer state over the data axis (all-gather + reduce-scatter instead of all-reduce), sequence parallelism for long inputs, and mixed precision (bf16), then measure all of them on real multi-GPU hardware.
+- The CPU backend upcasts bf16 collectives to float32 and lowers the gradient reduction of ZeRO/FSDP as an all-reduce, so communication for bf16 and the sharded strategies is an upper bound here.
+- Next: time ZeRO-1, FSDP and bf16 on real multi-GPU hardware (the notebook and `src/benchmark.py` include them), add sequence parallelism for long inputs, and compare against a fine-tuned pretrained encoder on the same task.
 
 ## Reference
 

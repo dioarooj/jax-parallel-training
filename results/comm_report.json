@@ -36,6 +36,38 @@
       "total_bytes_per_device": 1782820
     },
     {
+      "strategy": "zero1",
+      "dp": 8,
+      "tp": 1,
+      "collectives": {
+        "all-reduce": {
+          "count": 2,
+          "bytes": 1782820
+        },
+        "all-gather": {
+          "count": 23,
+          "bytes": 1782784
+        }
+      },
+      "total_bytes_per_device": 3565604
+    },
+    {
+      "strategy": "fsdp",
+      "dp": 8,
+      "tp": 1,
+      "collectives": {
+        "all-gather": {
+          "count": 23,
+          "bytes": 1782784
+        },
+        "all-reduce": {
+          "count": 2,
+          "bytes": 1782820
+        }
+      },
+      "total_bytes_per_device": 3565604
+    },
+    {
       "strategy": "dp_tp",
       "dp": 4,
       "tp": 2,

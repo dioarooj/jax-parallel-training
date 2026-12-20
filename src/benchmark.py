@@ -26,7 +26,7 @@ from src.parallel import build
 def configs(n, n_heads):
     out = [("single", 1, 1)]
     if n > 1:
-        out += [("dp", n, 1), ("dp_shardmap", n, 1)]
+        out += [("dp", n, 1), ("dp_shardmap", n, 1), ("zero1", n, 1), ("fsdp", n, 1)]
         tp = 2
         while tp <= min(n, n_heads):
             out.append(("dp_tp", n // tp, tp))

@@ -54,7 +54,7 @@ def main():
     y = np.zeros(batch, np.int32)
     cw = jnp.ones(cfg.n_classes)
     opt = optax.adamw(1e-3)
-    configs = [("single", 1, 1), ("dp", n, 1), ("dp_shardmap", n, 1)]
+    configs = [("single", 1, 1), ("dp", n, 1), ("dp_shardmap", n, 1), ("zero1", n, 1), ("fsdp", n, 1)]
     tp = 2
     while tp <= min(n, cfg.n_heads):  # attention heads are split, so tp <= n_heads
         configs.append(("dp_tp", n // tp, tp))

@@ -68,18 +68,30 @@ def _block(x, mask, p):
     return x + jax.nn.gelu(h @ p["w1"] + p["b1"]) @ p["w2"] + p["b2"]
 
 
-def forward(params, tokens):
+def forward(params, tokens, remat: bool = False):
+    """remat=True recomputes each block's activations in the backward pass
+    (activation checkpointing) instead of keeping them in memory."""
     mask = tokens != 0
     x = params["embed"][tokens] + params["pos"][: tokens.shape[1]]
+    block = jax.checkpoint(_block) if remat else _block
     for p in params["layers"]:
-        x = _block(x, mask, p)
+        x = block(x, mask, p)
     m = mask[..., None].astype(x.dtype)
     pooled = (x * m).sum(1) / jnp.maximum(m.sum(1), 1.0)
     return pooled @ params["head"]["w"] + params["head"]["b"]
 
 
-def loss_fn(params, tokens, labels, class_weights):
-    logits = forward(params, tokens)
+def cast(params, dtype):
+    """Copy of the parameters in another dtype (for bf16 compute with fp32 master weights)."""
+    return jax.tree.map(lambda p: p.astype(dtype), params)
+
+
+def loss_fn(params, tokens, labels, class_weights, remat: bool = False, compute_dtype=None):
+    """Class-weighted cross-entropy. With compute_dtype=jnp.bfloat16 the forward pass
+    runs in bf16, while the parameters, gradients and optimizer stay in float32."""
+    if compute_dtype is not None:
+        params = cast(params, compute_dtype)
+    logits = forward(params, tokens, remat).astype(jnp.float32)  # softmax in fp32
     logp = jax.nn.log_softmax(logits)
     nll = -jnp.take_along_axis(logp, labels[:, None], 1)[:, 0]
     w = class_weights[labels]

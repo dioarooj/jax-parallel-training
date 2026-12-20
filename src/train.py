@@ -42,6 +42,8 @@ def main():
     ap.add_argument("--batch", type=int, default=128, help="global batch size")
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--precision", choices=("fp32", "bf16"), default="fp32")
+    ap.add_argument("--remat", action="store_true", help="activation checkpointing")
     ap.add_argument("--distributed", action="store_true", help="call jax.distributed.initialize()")
     ap.add_argument("--out", default="results")
     a = ap.parse_args()
@@ -61,7 +63,8 @@ def main():
     sched = optax.warmup_cosine_decay_schedule(0.0, a.lr, 100, a.steps, a.lr * 0.05)
     opt = optax.chain(optax.clip_by_global_norm(1.0), optax.adamw(sched, weight_decay=0.01))
     params = init_params(jax.random.key(a.seed), cfg)
-    step, params, state, put = build(a.strategy, opt, params, opt.init(params), dp, a.tp)
+    step, params, state, put = build(a.strategy, opt, params, opt.init(params), dp, a.tp,
+                                     precision=a.precision, remat=a.remat)
 
     rng = np.random.default_rng(a.seed)
     log, t0, t_compiled = [], time.perf_counter(), None
@@ -79,7 +82,7 @@ def main():
 
     params = jax.device_get(params)
     result = {
-        "strategy": a.strategy, "dp": dp, "tp": a.tp, "devices": jax.device_count(),
+        "strategy": a.strategy, "dp": dp, "tp": a.tp, "precision": a.precision, "remat": a.remat, "devices": jax.device_count(),
         "platform": jax.devices()[0].platform, "steps": a.steps, "global_batch": a.batch,
         "compile_s": round(t_compiled - t0, 2),
         "examples_per_s": round(a.batch * (a.steps - 1) / (t1 - t_compiled), 1),
@@ -88,7 +91,7 @@ def main():
     print(json.dumps({k: v for k, v in result.items() if k != "loss_log"}, indent=2))
     if jax.process_index() == 0:
         out = Path(a.out); out.mkdir(exist_ok=True)
-        (out / f"train_{a.strategy}_dp{dp}_tp{a.tp}.json").write_text(json.dumps(result, indent=2))
+        (out / f"train_{a.strategy}_dp{dp}_tp{a.tp}{'_bf16' if a.precision == 'bf16' else ''}{'_remat' if a.remat else ''}.json").write_text(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":
